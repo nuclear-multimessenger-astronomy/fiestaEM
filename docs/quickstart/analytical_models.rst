@@ -634,6 +634,62 @@ Requires the ``jax-bandflux`` package (``pip install jax-bandflux``).
    Unlike all other analytical models, ``SALT3Model`` expects times in
    the observer frame, not the source frame.
 
+Microlensing Models
+"""""""""""""""""""
+
+Point-source point-lens (PSPL) photometry, ported from BAGLE
+(`Lu et al. 2025 <https://arxiv.org/abs/2512.03364>`_) with the same
+parameters, sign conventions and Solar System barycentric frame:
+``PSPL_Phot_noPar_Param1`` (no parallax) and ``PSPL_Phot_Par_Param1``
+(annual or satellite parallax). They agree with BAGLE's ``get_photometry``
+to machine precision.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 55 20
+
+   * - Parameter
+     - Description
+     - Units
+   * - ``t0``
+     - Closest lens-source approach, seen from the barycenter
+     - MJD
+   * - ``u0_amp``
+     - Impact parameter; sign of u0_E (parallax model only)
+     - thetaE
+   * - ``tE``
+     - Einstein crossing time
+     - days
+   * - ``piE_E``, ``piE_N``
+     - Microlensing parallax (parallax model only)
+     - --
+   * - ``b_sff_{f}``
+     - Source flux fraction f_S / (f_S + f_L + f_N) per filter *f*
+     - --
+   * - ``mag_src_{f}``
+     - Unmagnified source magnitude per filter *f*
+     - mag
+
+.. code:: python
+
+    from fiesta.models.analytical_models import PSPL_Phot_Par_Param1
+    from fiesta.models.analytical_models.microlensing_models import pspl_times
+
+    model = PSPL_Phot_Par_Param1(["F146"], raL=268.5, decL=-29.5,
+                                 times=pspl_times(data, trigger_time),
+                                 t_ref=trigger_time)
+
+.. note::
+
+   ``times`` are days after ``t_ref`` (MJD); pass ``t_ref=trigger_time``.
+   The parallax offsets are computed with astropy whenever ``times`` is set.
+   With ``pspl_times`` the model is evaluated at the data epochs, so the
+   likelihood's interpolation is exact. Filters are free-form band labels.
+   Enable ``jax_enable_x64`` for precise ``t0``: as an absolute MJD it is
+   resolved only to ~0.004 d in float32. Sample each sign of ``u0_amp`` on its
+   own and compare evidences to handle the +/- u0 degeneracy; see
+   ``examples/inference/inference_microlensing_pspl.py``.
+
 
 Writing a Custom Model
 ^^^^^^^^^^^^^^^^^^^^^^
