@@ -38,6 +38,9 @@ from fiesta.models.analytical_models.phenomenological_models import (
     BazinModel, VillarModel, PhenomenologicalTDEModel, AfterglowModel,
 )
 from fiesta.models.analytical_models.salt3_models import SALT3Model
+from fiesta.models.analytical_models.microlensing_models import (
+    PSPL_Phot_noPar_Param1, PSPL_Phot_Par_Param1,
+)
 
 __all__ = [
     "AfterglowModel",
@@ -54,6 +57,8 @@ __all__ = [
     "OneComponentKilonovaModel",
     "PhenomenologicalModel",
     "PhenomenologicalTDEModel",
+    "PSPL_Phot_noPar_Param1",
+    "PSPL_Phot_Par_Param1",
     "SALT3Model",
     "ShockCoolingModel",
     "ShockedCocoonModel",

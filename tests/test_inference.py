@@ -1,7 +1,7 @@
 from os.path import dirname, join
 from pathlib import Path
 import shutil
-from multiprocessing import Process
+import multiprocessing
 
 import numpy as np
 import pytest
@@ -97,7 +97,9 @@ def test_systematic():
 
 def run_with_timeout(func, timeout, *args, **kwargs):
 
-    p = Process(target=func, args=args, kwargs=kwargs)
+    # Fork, so the sampler (whose Filters hold lambdas) need not be pickled:
+    # Python >= 3.14 on Linux, and macOS, default to start methods that pickle.
+    p = multiprocessing.get_context("fork").Process(target=func, args=args, kwargs=kwargs)
     p.start()
     p.join(timeout)
 
