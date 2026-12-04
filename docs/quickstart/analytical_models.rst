@@ -685,6 +685,8 @@ to machine precision.
    The parallax offsets are computed with astropy whenever ``times`` is set.
    With ``pspl_times`` the model is evaluated at the data epochs, so the
    likelihood's interpolation is exact. Filters are free-form band labels.
+   Spacecraft observers (``obsLocation`` resolved through JPL Horizons) need
+   ``pip install fiestaEM[microlensing]``.
    Enable ``jax_enable_x64`` for precise ``t0``: as an absolute MJD it is
    resolved only to ~0.004 d in float32. Sample each sign of ``u0_amp`` on its
    own and compare evidences to handle the +/- u0 degeneracy; see

@@ -32,6 +32,7 @@ dependencies = [
     "ml_collections",
     "matplotlib",
     "astropy",
+    "jplephem",
     "sncosmo",
     "h5py",
     "corner",
@@ -44,6 +45,8 @@ blackjax = ["blackjax"]
 numpyro = ["numpyro"]
 samplers = ["fiestaEM[flowmc,blackjax,numpyro]"]
 grb = ["afterglowpy"]
+# JPL Horizons observers (spacecraft) for microlensing parallax.
+microlensing = ["astroquery"]
 # cuda12 (not 13): the CUDA 12 wheels run on driver >=525, matching far more
 # OSPool GPU nodes than cuda13's >=580 floor.
 gpu = ["jax[cuda13]"]

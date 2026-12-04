@@ -45,7 +45,8 @@ def parallax_in_direction(
     observer position projected onto the East/North directions at (raL, decL).
     MJD is read on the TDB scale. ``obsLocation`` is a body known to astropy's
     ephemeris (e.g. "earth") or a JPL Horizons target id (e.g. a spacecraft),
-    which needs astroquery. Runs in numpy/astropy, outside the jitted likelihood.
+    which needs astroquery (``pip install fiestaEM[microlensing]``). Runs in
+    numpy/astropy, outside the jitted likelihood.
     """
     from astropy import units as u
     from astropy.coordinates import SkyCoord, get_body_barycentric, solar_system_ephemeris
@@ -72,17 +73,18 @@ def parallax_in_direction(
 
 
 def _horizons_barycentric_au(body: str, times, min_ephem_step: float = 1.0) -> np.ndarray:
-    """Barycentric position (AU) of a Horizons target, sampled at >= 1 d and
-    linearly interpolated onto ``times``, as BAGLE does for spacecraft."""
+    """Barycentric ICRS position (AU) of a Horizons target, sampled at >= 1 d
+    and linearly interpolated onto ``times``."""
     from astropy import units as u
     from astroquery.jplhorizons import Horizons
 
     dt = max(float(np.median(np.diff(times.jd))) if len(times) > 1 else 0.0, min_ephem_step)
     t_min = (times.min() - dt * u.day).iso.split()[0]
     t_max = (times.max() + dt * u.day).iso.split()[0]
+    # Equatorial plane, to match the ICRS East/North basis (Horizons defaults to ecliptic).
     vec = Horizons(
         id=body, location="@0", epochs={"start": t_min, "stop": t_max, "step": f"{dt:.0f}d"}
-    ).vectors()
+    ).vectors(refplane="earth")
     jd = np.asarray(vec["datetime_jd"])
     xyz_km = [np.interp(times.jd, jd, vec[c].to(u.km).value) for c in ("x", "y", "z")]
     return (np.stack(xyz_km, axis=1) * u.km).to(u.au).value
@@ -211,8 +213,13 @@ class PSPL_Phot_Par_Param1(PSPL_Phot_noPar_Param1):
     def compute_u(self, x: dict[str, Array], t_days: Array) -> Array:
         tau = self._tau(x, t_days)
         piE = jnp.stack([x["piE_E"], x["piE_N"]])
-        piE_amp = jnp.linalg.norm(piE)
-        thetaE_hat = piE / piE_amp
+        piE_sq = jnp.sum(piE**2)
+        has_parallax = piE_sq > 0
+        # At piE = 0 any direction gives the no-parallax curve; the inner where
+        # keeps gradients finite there.
+        piE_amp = jnp.sqrt(jnp.where(has_parallax, piE_sq, 1.0))
+        thetaE_hat = jnp.where(has_parallax, piE / piE_amp, jnp.array([0.0, 1.0]))
+        piE_amp = jnp.where(has_parallax, piE_amp, 0.0)
 
         # u0_hat is perpendicular to thetaE_hat, with u0_amp > 0 <=> u0_E > 0
         # (BAGLE's u0_hat_from_thetaE_hat).

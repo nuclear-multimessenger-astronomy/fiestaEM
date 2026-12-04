@@ -183,3 +183,17 @@ def test_likelihood_exact_at_data_epochs():
 
     grad = jax.grad(lambda p: likelihood.evaluate(p))({k: jnp.asarray(v) for k, v in x.items()})
     assert all(np.isfinite(float(g)) for g in grad.values())
+
+
+def test_zero_parallax_matches_nopar():
+    rng = np.random.default_rng(4)
+    x = {**_params(rng, -1, (1, 1)), "piE_E": 0.0, "piE_N": 0.0}
+    t_ref = x["t0"] - 100.0
+    times = np.linspace(0.0, 200.0, 401)
+    par = PSPL_Phot_Par_Param1(FILTERS, *BULGE, times=times, t_ref=t_ref, ephemeris="builtin")
+    nopar = PSPL_Phot_noPar_Param1(FILTERS, times=times, t_ref=t_ref)
+    for f in FILTERS:
+        np.testing.assert_allclose(par.predict(x)[1][f], nopar.predict(x)[1][f], rtol=0, atol=1e-12)
+
+    grad = jax.grad(lambda p: jnp.sum(par.predict(p)[1]["F146"]))({k: jnp.asarray(v) for k, v in x.items()})
+    assert all(np.isfinite(float(g)) for g in grad.values())
