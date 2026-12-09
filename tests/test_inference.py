@@ -1,7 +1,6 @@
 from os.path import dirname, join
 from pathlib import Path
 import shutil
-from multiprocessing import Process
 
 import numpy as np
 import pytest
@@ -95,19 +94,26 @@ def test_systematic():
 # test sampling #
 #################
 
-def run_with_timeout(func, timeout, *args, **kwargs):
+def run_sampler_in_clean_cwd(fiesta, tmp_path, monkeypatch):
+    """
+    Run the sampler in-process (the settings in the tests are small enough) and check its output.
+    The working directory is an empty folder, to check that nothing is written outside ``fiesta.outdir``.
+    """
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
 
-    p = Process(target=func, args=args, kwargs=kwargs)
-    p.start()
-    p.join(timeout)
+    fiesta.sample(jax.random.key(0))
 
-    if p.is_alive():
-        p.terminate()
-        p.join()
-        return True
-    return False
+    samples = fiesta.posterior_samples
+    for name in fiesta.prior.naming:
+        assert name in samples
+        assert np.all(np.isfinite(np.asarray(samples[name])))
+    assert np.any(np.isfinite(np.asarray(samples["log_likelihood"])))
+    assert list(cwd.iterdir()) == [], f"Sampler wrote files outside outdir: {list(cwd.iterdir())}"
 
-def setup_fiesta_sampling(sampler: str, bounded_priors: bool = False, **kwargs):
+
+def setup_fiesta_sampling(sampler: str, bounded_priors: bool = False, outdir: str = "./outdir/", **kwargs):
 
     data = load_event_data(join(working_dir, "injection_KN_GRB_afterglow.dat"))
         
@@ -188,22 +194,21 @@ def setup_fiesta_sampling(sampler: str, bounded_priors: bool = False, **kwargs):
                               fixed_params={})
     
     
-    # Save for postprocessing
-    outdir = f"./outdir_joint/"
-    
     fiesta = Fiesta(likelihood,
                     prior,
+                    outdir=outdir,
                     systematics_file=join(working_dir, "test_systematics.yaml"),
                     sampler=sampler,
                     **kwargs)
-    
-    return fiesta
-    
 
-def test_flowmc():
+    return fiesta
+
+
+def test_flowmc(tmp_path, monkeypatch):
     pytest.importorskip("flowMC", reason="flowMC is an optional dependency")
 
     fiesta = setup_fiesta_sampling("flowmc",
+                                   outdir=str(tmp_path / "outdir"),
                                    n_chains=10,
                                    n_local_steps=2,
                                    n_global_steps=2,
@@ -211,25 +216,27 @@ def test_flowmc():
                                    n_production_loops=2,
                                    n_max_examples=2)
 
-    run_with_timeout(fiesta.sample, 30, jax.random.key(0))
+    run_sampler_in_clean_cwd(fiesta, tmp_path, monkeypatch)
 
 
-def test_blackjax():
+def test_blackjax(tmp_path, monkeypatch):
     pytest.importorskip("blackjax", reason="blackjax is an optional dependency")
 
     fiesta = setup_fiesta_sampling("blackjax-smc",
+                                   outdir=str(tmp_path / "outdir"),
                                    n_particles=10,
                                    num_mcmc_steps=2)
 
-    run_with_timeout(fiesta.sample, 30, jax.random.key(0))
+    run_sampler_in_clean_cwd(fiesta, tmp_path, monkeypatch)
 
 
-def test_numpyro():
+def test_numpyro(tmp_path, monkeypatch):
     pytest.importorskip("numpyro", reason="numpyro is an optional dependency")
 
     fiesta = setup_fiesta_sampling("numpyro-svi",
+                                   outdir=str(tmp_path / "outdir"),
                                    bounded_priors=True,
                                    num_iter=10,
                                    num_samples=10)
 
-    run_with_timeout(fiesta.sample, 30, jax.random.key(0))
+    run_sampler_in_clean_cwd(fiesta, tmp_path, monkeypatch)

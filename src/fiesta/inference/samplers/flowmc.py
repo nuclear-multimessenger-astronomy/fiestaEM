@@ -1,3 +1,4 @@
+import inspect
 import os
 from typing import Any
 
@@ -39,8 +40,9 @@ class FlowMCSampler:
                  n_NFproposal_batch_size = 10_000,
                  chain_batch_size = 100,
                  batch_size = 10_000,
-                 verbose = True,):
-        
+                 verbose = True,
+                 outdir: str = "./outdir/",):
+
         self.prior = prior
         self.likelihood = likelihood
 
@@ -80,12 +82,15 @@ class FlowMCSampler:
         
         rng_key, subkey = jax.random.split(rng_key)
         # flowMC 0.6.0 made Sampler's args keyword-only.
-        self.Sampler = Sampler(
-            n_dim=self.prior.n_dim,
-            n_chains=n_chains,
-            rng_key=subkey,
-            resource_strategy_bundles=bundle,
-        )
+        sampler_kwargs: dict[str, Any] = dict(n_dim=self.prior.n_dim,
+                              n_chains=n_chains,
+                              rng_key=subkey,
+                              resource_strategy_bundles=bundle)
+        # Newer flowMC versions write checkpoints and a JAX compilation cache to ``outdir``
+        # (default ./outdir/ in the working directory), so point them to fiesta's outdir.
+        if "outdir" in inspect.signature(Sampler.__init__).parameters:
+            sampler_kwargs["outdir"] = outdir
+        self.Sampler = Sampler(**sampler_kwargs)
 
         logger.info(f"Set up flowmc sampler with {n_chains} chains, "
                     f"{n_training_loops} training loops "

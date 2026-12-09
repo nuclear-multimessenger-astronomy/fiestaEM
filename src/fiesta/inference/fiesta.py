@@ -101,6 +101,8 @@ class Fiesta(object):
                         "Install it with `pip install fiestaEM[flowmc]` (or `pip install flowMC`)."
                     ) from e
                 sampler_cls = FlowMCSampler
+                # keep flowMC's checkpoints and JAX compilation cache inside fiesta's outdir
+                kwargs.setdefault("outdir", self.outdir)
             case "blackjax-smc":
                 from fiesta.inference.samplers.blackjax_smc import BlackJaxSMC
                 sampler_cls = BlackJaxSMC
@@ -242,7 +244,8 @@ class Fiesta(object):
 
         ### Plot the data
         height = len(filters) * 2.5
-        fig, ax = plt.subplots(nrows = len(filters), ncols = 1, figsize = (8, height))
+        fig, ax = plt.subplots(nrows = len(filters), ncols = 1, figsize = (8, height), squeeze=False)
+        ax = ax[:, 0]  # always a 1D array of Axes, also for a single filter
         
         for cax, filt in zip(ax, filters):
 

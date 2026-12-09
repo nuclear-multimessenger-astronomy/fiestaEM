@@ -99,14 +99,18 @@ class Filter:
         self.wavelength = constants.c/self.nu*1e10
         self._calculate_ref_flux()
 
+    def get_mag(self, Fnu, nus):
+        """AB magnitude of the flux density ``Fnu`` (mJy) given at frequencies ``nus`` in this filter.
+        A method rather than a lambda set in ``__init__``, so that filters (and models using them) can be pickled."""
         if self.filt_type=="bandpass":
-            self.get_mag = lambda Fnu, nus: bandpass_AB_mag(Fnu, nus, self.nus, self.trans, self.ref_flux)
+            return bandpass_AB_mag(Fnu, nus, self.nus, self.trans, self.ref_flux)
         elif self.filt_type=="monochromatic":
-            self.get_mag = lambda Fnu, nus: monochromatic_AB_mag(Fnu, nus, self.nus, self.trans, self.ref_flux)
+            return monochromatic_AB_mag(Fnu, nus, self.nus, self.trans, self.ref_flux)
         elif self.filt_type=="integrated":
-            self.get_mag = lambda Fnu, nus: integrated_AB_mag(Fnu, nus, self.nus, self.trans)
+            return integrated_AB_mag(Fnu, nus, self.nus, self.trans)
+        raise ValueError(f"Unknown filter type {self.filt_type} for filter {self.name}.")
 
-    
+
     def _calculate_ref_flux(self,):
         """method to determine the reference flux for the magnitude conversion."""
         if self.filt_type in ["monochromatic", "integrated"]:
