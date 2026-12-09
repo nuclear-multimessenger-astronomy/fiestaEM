@@ -23,7 +23,7 @@ class CombinedModel(FiestaModel):
         Args:
             models (list[SurrogateModel]): A list of the surrogates that should be combined.
             sample_times (Array): (jax)-numpy array for the observer frame time at which the joint emission should be computed.
-                                  Can reach beyond the time range of the individual surrogates, in which case the light curve will be extrapolated to the first value (left) or jnp.inf (right).
+                                  Can reach beyond the time range of the individual surrogates, in which case the submodel is treated as not detectable (mag = jnp.inf) on both sides.
         """
 
         self.models = models
@@ -65,7 +65,7 @@ class CombinedModel(FiestaModel):
 
         def predict_per_model(model):
             times, mags = model.predict(x)
-            mag_interp = jax.tree.map(lambda mag: jnp.interp(self.times, times, mag, right=jnp.inf), mags)
+            mag_interp = jax.tree.map(lambda mag: jnp.interp(self.times, times, mag, left=jnp.inf, right=jnp.inf), mags)
             return mag_interp
         mag_dicts = jax.tree.map(predict_per_model, self.models)
         

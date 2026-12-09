@@ -71,8 +71,8 @@ class InjectionBase:
         self.nondetections = nondetections
         self.nondetections_fraction = nondetections_fraction
         
-        if isinstance(detection_limit, float):
-            detection_limit_val = detection_limit_val
+        if isinstance(detection_limit, (int, float)):
+            detection_limit_val = detection_limit
             detection_limit = {Filter.name: detection_limit_val for Filter in self.Filters}
         
         self.detection_limit = detection_limit
@@ -252,6 +252,8 @@ class InjectionSurrogate(InjectionBase):
         injection_dict["redshift"] = injection_dict.get('redshift', 0)
 
         times, mags = self.model.predict(injection_dict)
+        # shift the model light curve by the injected timeshift, same convention as in the likelihood
+        times = np.asarray(times) + injection_dict.get("timeshift", 0.0)
         if self.tmin < times[0] or self.tmax > times[-1]:
             raise ValueError(f"Time range {(self.tmin, self.tmax)} is too large for model {self.model} with time range {(self.model.times[0], self.model.times[-1])} at redshift {injection_dict['redshift']}.")
         return times, mags
