@@ -573,7 +573,12 @@ class FluxLikelihood(LikelihoodBase):
         self.datapoints_det = jax.tree.map(self.mag_to_flux, self.datapoints_det)
         self.datapoints_nondet = jax.tree.map(self.mag_to_flux, self.datapoints_nondet)
         # TODO: the next line is Gaussian error propagation, can we do something better?
-        self.datapoints_err = 0.4 * jnp.log(10) * jax.tree.map(lambda x,y : x*y, self.datapoints_det, self.datapoints_err)
+        self.datapoints_err = jax.tree.map(lambda flux, mag_err: 0.4 * jnp.log(10) * flux * mag_err,
+                                           self.datapoints_det, self.datapoints_err)
+
+        # The default systematic uncertainty was set up by the base class with the magnitude errors:
+        # redo it with the flux errors, so that error_budget (mJy) is added to errors in the same units.
+        self._setup_sys_uncertainty_fixed(error_budget=error_budget)
 
         logger.info("Loading and preprocessing observations in likelihood . . . DONE")
 

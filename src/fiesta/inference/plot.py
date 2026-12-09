@@ -204,11 +204,14 @@ class LightcurvePlotter:
         self.times_nondet = likelihood.times_nondet
 
         if hasattr(likelihood, "zero_point_mag"):
+            # FluxLikelihood: convert the flux data (mJy) back to AB magnitudes for plotting
             def flux_to_mag(flux_arr):
-                return -2.5*np.log10(flux) + likelihood.zero_point_mag
+                return -2.5*np.log10(flux_arr) + likelihood.zero_point_mag
             self.mag_det = jax.tree.map(flux_to_mag, likelihood.datapoints_det)
             self.mag_nondet = jax.tree.map(flux_to_mag, likelihood.datapoints_nondet)
-            self.mag_err = -2.5 * jax.tree.map(lambda x, y: x/y, likelihood.datapoints_err, likelihood.datapoints_det)
+            # inverse of the linear error propagation in FluxLikelihood: sigma_mag = 2.5 / ln(10) * sigma_flux / flux
+            self.mag_err = jax.tree.map(lambda flux_err, flux: 2.5 / np.log(10) * flux_err / flux,
+                                        likelihood.datapoints_err, likelihood.datapoints_det)
 
         else:
             self.mag_det = likelihood.datapoints_det
@@ -370,7 +373,7 @@ class LightcurvePlotter:
             per_dof (bool): Whether to return reduced chi-squared values, i.e., per number of data points.
         
         Returns:
-            tuple(float, dict): The total chi-squared value across all data points and a dict with the chi-squared value in each filter.
+            dict: The chi-squared value in each filter (keyed by filter name) and the total across all filters under the key ``"chisqu_total"``.
         """
        
         self._get_best_fit_lc()

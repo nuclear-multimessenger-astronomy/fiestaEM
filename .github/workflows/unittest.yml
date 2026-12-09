@@ -9,7 +9,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     defaults:
       run:
-        shell: bash
+        # login shell, so that setup-miniconda's environment is activated (plain `bash` uses the runner's system Python)
+        shell: bash -el {0}
     strategy:
       fail-fast: false
       matrix:
@@ -29,6 +30,12 @@ jobs:
           mamba-version: "*"
           activate-environment: fiesta_env
                   
+    - name: Check Python version
+      run: |
+        which python
+        python --version
+        python -c "import sys; v = '.'.join(map(str, sys.version_info[:2])); assert v == '${{ matrix.python-version }}', f'Running Python {v}, expected ${{ matrix.python-version }}'"
+
     - name: Install Python dependencies
       run: |
         python -m pip install --upgrade pip setuptools wheel build

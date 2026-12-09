@@ -274,3 +274,18 @@ def test_plot_lightcurves_time_axis(tmp_path, pre_trigger):
         else:
             assert cax.get_xscale() == "log"
             assert 0 < left <= likelihood.tmin_det
+
+
+def test_plot_lightcurves_single_filter(tmp_path):
+    """plot_lightcurves also works when the data contain a single filter (one Axes instead of an array of Axes)."""
+    pytest.importorskip("flowMC", reason="flowMC is an optional dependency")
+    data = {FILTERS[0]: _make_data()[FILTERS[0]]}
+    likelihood = _make_likelihood(data)
+
+    fiesta = Fiesta(likelihood, _make_prior(), outdir=str(tmp_path), sampler="flowmc")
+    params = {k: v for k, v in INJECTION.items() if k not in FIXED_PARAMS}
+    fiesta.posterior_samples = {**{k: np.full(300, v) for k, v in params.items()}, "log_likelihood": np.zeros(300)}
+
+    fig = fiesta.plot_lightcurves()
+    assert len(fig.axes) == 1
+    assert (tmp_path / "lightcurves.pdf").exists()
