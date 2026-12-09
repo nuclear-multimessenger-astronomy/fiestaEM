@@ -32,7 +32,7 @@ import jax.numpy as jnp
 
 from fiesta.logging import logger
 from fiesta.inference.systematic import process_file
-from fiesta.inference.likelihood import LikelihoodBase
+from fiesta.inference.likelihood import LikelihoodBase, apply_timeshift
 
 
 #############################
@@ -274,6 +274,7 @@ class LightcurvePlotter:
         self.best_fit_params = self.likelihood.conversion(self.best_fit_params)
 
         t, model_mag = self.model.predict(self.best_fit_params)
+        t = np.asarray(apply_timeshift(t, self.best_fit_params))
         mask = (t>=self.tmin) & (t<=self.tmax)
 
         self.t_best_fit = t[mask]
@@ -316,6 +317,7 @@ class LightcurvePlotter:
         
         params = self.likelihood.conversion(params)
         self.t_sample_lc, self.sample_lc = self.model.vpredict(params)
+        self.t_sample_lc = apply_timeshift(self.t_sample_lc, params)
         self._sample_lcs_determined = True
 
     def plot_sys_uncertainty_band(self,
@@ -341,7 +343,7 @@ class LightcurvePlotter:
             t_nodes_per_filter = t_nodes_per_filter[filt]
     
             if t_nodes_per_filter is None:
-                t_nodes_per_filter = np.linspace(self.tmin, self.tmax, len(sys_params_per_filter))
+                t_nodes_per_filter = np.linspace(self.likelihood.tmin, self.likelihood.tmax, len(sys_params_per_filter))
             
             
             sys_param_array = np.array([self.best_fit_params[p] for p in sys_params_per_filter])

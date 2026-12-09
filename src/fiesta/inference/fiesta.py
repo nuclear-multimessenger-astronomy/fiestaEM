@@ -59,36 +59,8 @@ class Fiesta(object):
         else:
             self.likelihood, self.prior = setup_systematics_basic(likelihood, prior, error_budget)
 
-        # check the data time range
-        min_datatime = np.concatenate([*self.likelihood.times_det.values(), *self.likelihood.times_nondet.values()]).min()
-        max_datatime = np.concatenate([*self.likelihood.times_det.values(), *self.likelihood.times_nondet.values()]).max()
-
-        if "redshift" in self.prior.naming:
-            prior_samples = self.prior.sample(jax.random.key(42), 10_000)
-            zmin = np.min(prior_samples["redshift"])
-            zmax = np.max(prior_samples["redshift"])
-        elif "redshift" in self.likelihood.fixed_params:
-            zmin = self.likelihood.fixed_params["redshift"]
-            zmax = zmin
-        else: 
-            raise ValueError(f"Cosmological redshift not specified in prior or as fixed parameter.")
-        
-        source_times = likelihood.model.times
-
-        t_obs_start_max = (1.+zmax) * source_times.min()
-        t_obs_end_min = (1.+zmin) * source_times.max()
-
-        if min_datatime < t_obs_start_max:
-            raise ValueError(f"First data point is at {min_datatime} days,"
-                             f" but with your redshift settings, the model time array in"
-                             f" observer frame can start as late as {t_obs_start_max} days."
-                             f" Please check your data time range, or e.g. adjust ``data_tmin`` in the likelihood.")
-        
-        if t_obs_end_min < max_datatime:
-            raise ValueError(f"Last data point is at {max_datatime} days,"
-                             f" but with your redshift settings, the model time array in"
-                             f" observer frame can end as early as {t_obs_end_min} days."
-                             f" Please check your data time range, or e.g. adjust ``data_tmax`` in the likelihood.")
+        # check that the model can describe the data for all redshifts and timeshifts allowed by the prior
+        self.check_model_time_consistency()
 
         # setup sampler
         match sampler:
@@ -120,6 +92,61 @@ class Fiesta(object):
                                    **kwargs)
 
         logger.info("Initializing Fast Inference of Electromagnetic Transients with JAX... DONE")
+
+    def _get_parameter_range(self, name: str, default: float | None = None) -> tuple[float, float]:
+        """
+        Range of a parameter that is either sampled (taken from 10,000 prior draws, so also works for unbounded priors)
+        or fixed in the likelihood. Falls back to ``default`` if given, otherwise raises a ``ValueError``.
+        """
+        if name in self.prior.naming:
+            prior_samples = self.prior.sample(jax.random.key(42), 10_000)
+            return float(np.min(prior_samples[name])), float(np.max(prior_samples[name]))
+        elif name in self.likelihood.fixed_params:
+            value = float(self.likelihood.fixed_params[name])
+            return value, value
+        elif default is not None:
+            return default, default
+        raise ValueError(f"Parameter {name} not specified in prior or as fixed parameter.")
+
+    def check_model_time_consistency(self):
+        """
+        Check that every detection falls inside the time window the model can describe,
+        for any combination of ``redshift`` and ``timeshift`` allowed by the prior (or fixed parameters).
+        Ported from ``nmma.em.utils.check_model_time_consistency``.
+
+        The model time grid in observer frame is ``(1 + z) * t_source + timeshift``. Outside of it,
+        the likelihood treats the source as not detectable (mag = inf), which is the physical expectation
+        for non-detections before the onset or after the transient faded, so only detections are checked.
+        This avoids silently extrapolating the model during sampling.
+
+        Raises:
+            ValueError: If a detection could fall outside the model time range.
+        """
+        det_times = [t for t in self.likelihood.times_det.values() if t.size > 0]
+        min_datatime = float(np.min(np.concatenate(det_times)))
+        max_datatime = float(np.max(np.concatenate(det_times)))
+
+        zmin, zmax = self._get_parameter_range("redshift")
+        t0_min, t0_max = self._get_parameter_range("timeshift", default=0.0)
+
+        source_times = self.likelihood.model.times
+
+        t_obs_start_max = (1. + zmax) * float(source_times.min()) + t0_max
+        t_obs_end_min = (1. + zmin) * float(source_times.max()) + t0_min
+
+        if min_datatime < t_obs_start_max:
+            raise ValueError(f"First detection is at {min_datatime} days,"
+                             f" but with your redshift and timeshift settings, the model time array in"
+                             f" observer frame can start as late as {t_obs_start_max} days."
+                             f" Please check your data time range (e.g. adjust ``data_tmin`` in the likelihood)"
+                             f" or your redshift/timeshift priors.")
+
+        if t_obs_end_min < max_datatime:
+            raise ValueError(f"Last detection is at {max_datatime} days,"
+                             f" but with your redshift and timeshift settings, the model time array in"
+                             f" observer frame can end as early as {t_obs_end_min} days."
+                             f" Please check your data time range (e.g. adjust ``data_tmax`` in the likelihood)"
+                             f" or your redshift/timeshift priors.")
 
     def sample(self, key: PRNGKeyArray, **kwargs):
         """
@@ -212,7 +239,7 @@ class Fiesta(object):
             
             # Make pretty
             cax.set_ylabel(filt)
-            cax.set_xlim(left=np.maximum(self.likelihood.data_tmin, 1e-4), right=self.likelihood.data_tmax)
+            cax.set_xlim(left=np.maximum(0.5 * self.likelihood.tmin, 1e-4), right=2 * self.likelihood.tmax)
             cax.set_xscale("log")
             ymin = np.min(np.concatenate([lc_plotter.mag_det[filt], lc_plotter.mag_nondet[filt]])) - 2
             ymax = np.max(np.concatenate([lc_plotter.mag_det[filt], lc_plotter.mag_nondet[filt]])) + 2

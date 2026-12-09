@@ -12,6 +12,23 @@ from fiesta.models.base import FiestaModel
 from fiesta.utils import truncated_gaussian
 from fiesta.logging import logger
 
+
+def apply_timeshift(times: Array, theta: dict[str, Array]) -> Array:
+    """
+    Shift the model time grid by the ``timeshift`` parameter, if present in ``theta``.
+
+    The ``timeshift`` (in days, observer frame) slides the whole model light curve in time,
+    so that the onset of the transient sits at ``trigger_time + timeshift``.
+    It is applied here, on the output of ``model.predict``, so that every model
+    (surrogate, analytical or combined) supports it in the same way.
+
+    Supports both a single parameter point (scalar ``timeshift``, ``times`` of shape ``(n_times,)``)
+    and a batch from ``vpredict`` (``timeshift`` of shape ``(n,)``, ``times`` of shape ``(n, n_times)``).
+    """
+    if "timeshift" not in theta:
+        return times
+    return times + jnp.expand_dims(jnp.asarray(theta["timeshift"]), -1)
+
 class LikelihoodBase:
 
     """
@@ -40,7 +57,7 @@ class LikelihoodBase:
             model: FiestaModel,
             data: dict[str, Float[Array, "ntimes 3"]],
             trigger_time: Float,
-            data_tmin: Float = 0.0,
+            data_tmin: Float = -999.0,
             data_tmax: Float = 999.0,
             filters: list[str] | None =  None,
             error_budget: Float = 0.3,
@@ -60,7 +77,7 @@ class LikelihoodBase:
         
         data = copy.deepcopy(data)
         processed_data = self.setup_filters_and_data(filters, data)
-        processed_data = self.cut_data_to_time_range(data, data_tmin, data_tmax)
+        processed_data = self.cut_data_to_time_range(processed_data, data_tmin, data_tmax)
 
         self.times_det = {}
         self.datapoints_det = {}
@@ -86,6 +103,10 @@ class LikelihoodBase:
 
             assert not np.any(np.isneginf(datapoints_err) | np.isnan(datapoints_err)), "Mag uncertainties can not be negative inf or nan"
     
+        # Actual time range spanned by the data (relative to trigger_time), used e.g. for default systematic time nodes
+        all_times = np.concatenate([np.asarray(processed_data[filt][:, 0]) for filt in processed_data])
+        self.tmin, self.tmax = float(all_times.min()), float(all_times.max())
+
         # Sanity check:
         detection_present = np.any([self.times_det[filt].size > 0 for filt in self.filters])
         assert detection_present, "No detections found in the data. Please check your data, data_tmin, and data_tmax."
@@ -355,7 +376,8 @@ class EMLikelihood(LikelihoodBase):
     trigger_time: Float
         Trigger time or start point of the light curve in MJD.
     data_tmin: Float
-        Time point (in observer frame, relative to ``trigger_time``) before any data point from ``data`` will be cropped. Defaults to 0.0.
+        Time point (in observer frame, relative to ``trigger_time``) before any data point from ``data`` will be cropped. Defaults to -999.0,
+        so data before the trigger (e.g. pre-trigger upper limits) is kept, which is needed when sampling a negative ``timeshift``.
     data_tmax:
         Time point (in observer frame, relative to ``trigger_time``) after which any data point from ``data`` will be cropped. Defaults to 999.0
     filters: list[str]
@@ -387,7 +409,7 @@ class EMLikelihood(LikelihoodBase):
                  model: FiestaModel,
                  data: dict[str, Float[Array, "ntimes 3"]],
                  trigger_time: Float,
-                 data_tmin: Float = 0.0,
+                 data_tmin: Float = -999.0,
                  data_tmax: Float = 999.0,
                  filters: list[str] | None =  None,
                  error_budget: Float = 0.3,
@@ -422,15 +444,19 @@ class EMLikelihood(LikelihoodBase):
         theta = {**theta, **self.fixed_params}
         theta = self.conversion(theta)
         times, mag_app = self.model.predict(theta)
+        times = apply_timeshift(times, theta)
         
-        # Interpolate the mags to the times of interest
+        # Interpolate the mags to the times of interest.
+        # Outside the model time range the source is treated as not detectable (mag = inf).
+        # Fiesta checks before sampling that no detection can fall there, so this only affects
+        # non-detections (e.g. upper limits before the onset, which constrain the timeshift).
         mag_est_det = jax.tree.map(
-            lambda t, m: jnp.interp(t, times, m, left = "extrapolate", right = "extrapolate"),
+            lambda t, m: jnp.interp(t, times, m, left=jnp.inf, right=jnp.inf),
             self.times_det, mag_app
         )
         
         mag_est_nondet = jax.tree.map(
-            lambda t, m: jnp.interp(t, times, m, left = "extrapolate", right = "extrapolate"),
+            lambda t, m: jnp.interp(t, times, m, left=jnp.inf, right=jnp.inf),
             self.times_nondet, mag_app
         )
         
@@ -481,7 +507,8 @@ class FluxLikelihood(LikelihoodBase):
     trigger_time: Float
         Trigger time or start point of the light curve in MJD.
     data_tmin: Float
-        Time point (in observer frame, relative to ``trigger_time``) before any data point from ``data`` will be cropped. Defaults to 0.0.
+        Time point (in observer frame, relative to ``trigger_time``) before any data point from ``data`` will be cropped. Defaults to -999.0,
+        so data before the trigger (e.g. pre-trigger upper limits) is kept, which is needed when sampling a negative ``timeshift``.
     data_tmax:
         Time point (in observer frame, relative to ``trigger_time``) after which any data point from ``data`` will be cropped. Defaults to 999.0
     filters: list[str]
@@ -516,7 +543,7 @@ class FluxLikelihood(LikelihoodBase):
                  model: FiestaModel,
                  data: dict[str, Float[Array, "ntimes 3"]],
                  trigger_time: Float,
-                 data_tmin: Float = 0.0,
+                 data_tmin: Float = -999.0,
                  data_tmax: Float = 999.0,
                  filters: list[str] | None =  None,
                  error_budget: Float = 1,
@@ -563,16 +590,20 @@ class FluxLikelihood(LikelihoodBase):
         theta = {**theta, **self.fixed_params}
         theta = self.conversion(theta)
         times, mag_app = self.model.predict(theta)
+        times = apply_timeshift(times, theta)
         
-        # Interpolate the mags to the times of interest
+        # Interpolate the mags to the times of interest.
+        # Outside the model time range the source is treated as not detectable (mag = inf).
+        # Fiesta checks before sampling that no detection can fall there, so this only affects
+        # non-detections (e.g. upper limits before the onset, which constrain the timeshift).
         mag_est_det = jax.tree.map(
-            lambda t, m: jnp.interp(t, times, m, left = "extrapolate", right = "extrapolate"),
+            lambda t, m: jnp.interp(t, times, m, left=jnp.inf, right=jnp.inf),
             self.times_det, mag_app
         )
         flux_est_det = jax.tree.map(self.mag_to_flux, mag_est_det)
         
         mag_est_nondet = jax.tree.map(
-            lambda t, m: jnp.interp(t, times, m, left = "extrapolate", right = "extrapolate"),
+            lambda t, m: jnp.interp(t, times, m, left=jnp.inf, right=jnp.inf),
             self.times_nondet, mag_app
         )
         flux_est_nondet = jax.tree.map(self.mag_to_flux, mag_est_nondet)
