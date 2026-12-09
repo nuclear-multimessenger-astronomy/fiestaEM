@@ -275,6 +275,9 @@ class LightcurvePlotter:
 
         t, model_mag = self.model.predict(self.best_fit_params)
         t = np.asarray(apply_timeshift(t, self.best_fit_params))
+        # full model grid, used to evaluate the best fit at the data points in the same way as the likelihood
+        self._t_best_fit_full = t
+        self._best_fit_lc_full = model_mag
         mask = (t>=self.tmin) & (t<=self.tmax)
 
         self.t_best_fit = t[mask]
@@ -343,7 +346,7 @@ class LightcurvePlotter:
             t_nodes_per_filter = t_nodes_per_filter[filt]
     
             if t_nodes_per_filter is None:
-                t_nodes_per_filter = np.linspace(self.likelihood.tmin, self.likelihood.tmax, len(sys_params_per_filter))
+                t_nodes_per_filter = np.linspace(self.likelihood.tmin_det, self.likelihood.tmax_det, len(sys_params_per_filter))
             
             
             sys_param_array = np.array([self.best_fit_params[p] for p in sys_params_per_filter])
@@ -372,11 +375,12 @@ class LightcurvePlotter:
        
         self._get_best_fit_lc()
         
-        mag_est_det = jax.tree.map(lambda t, m: jnp.interp(t, self.t_best_fit, m, left = "extrapolate", right = "extrapolate"), # TODO extrapolation is maybe problematic here
-                                          self.times_det, self.best_fit_lc)
-        
-        mag_est_nondet = jax.tree.map(lambda t, m: jnp.interp(t, self.t_best_fit, m, left = "extrapolate", right = "extrapolate"),
-                                          self.times_nondet, self.best_fit_lc)
+        # Same convention as in the likelihood: interpolate on the full model grid, not detectable (inf) outside of it
+        mag_est_det = jax.tree.map(lambda t, m: jnp.interp(t, self._t_best_fit_full, m, left=jnp.inf, right=jnp.inf),
+                                   self.times_det, self._best_fit_lc_full)
+
+        mag_est_nondet = jax.tree.map(lambda t, m: jnp.interp(t, self._t_best_fit_full, m, left=jnp.inf, right=jnp.inf),
+                                      self.times_nondet, self._best_fit_lc_full)
         
         # Get the systematic uncertainty + data uncertainty
         sigma = self.likelihood.get_sigma(self.best_fit_params)

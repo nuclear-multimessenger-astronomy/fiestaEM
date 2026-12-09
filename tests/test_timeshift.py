@@ -173,3 +173,104 @@ def test_timeshift_inference(tmp_path):
     expected_times = np.asarray(MODEL_TIMES) + t0
     expected_times = expected_times[(expected_times >= plotter.tmin) & (expected_times <= plotter.tmax)]
     assert np.allclose(plotter.t_best_fit, expected_times, rtol=1e-5)
+
+
+def test_systematics_default_nodes_span_detections():
+    """Default systematic time nodes span the detections, not old pre-trigger upper limits."""
+    data = _make_data()
+    for filt in FILTERS:  # an old upper limit, long before the onset
+        data[filt] = np.concatenate([[[TRIGGER_TIME - 30.0, 21.0, np.inf]], data[filt]])
+    likelihood = _make_likelihood(data)
+    assert likelihood.tmin == pytest.approx(-30.0)
+
+    det_times = np.concatenate([np.asarray(likelihood.times_det[filt]) for filt in FILTERS])
+    expected_nodes = np.linspace(det_times.min(), det_times.max(), 4)
+
+    likelihood._setup_sys_uncertainty_from_file({filt: [f"sys_{filt}_{i}" for i in range(4)] for filt in FILTERS},
+                                                {filt: None for filt in FILTERS})
+    for filt in FILTERS:
+        assert np.allclose(likelihood.t_nodes_per_filter[filt], expected_nodes)
+
+
+def test_chisquared_uses_full_best_fit_lc():
+    """
+    get_chisquared compares each detection with the best-fit light curve interpolated on the full model grid,
+    also when the first detection lies just above data_tmin, between a model time cut by the plot window and the next one.
+    """
+    data = _make_data()
+    first_det = min(float(data[filt][np.isfinite(data[filt][:, 2]), 0].min()) for filt in FILTERS) - TRIGGER_TIME
+    likelihood = EMLikelihood(_make_model(), data, trigger_time=TRIGGER_TIME,
+                              data_tmin=first_det - 1e-3, data_tmax=20.0, fixed_params=FIXED_PARAMS)
+
+    params = {k: v for k, v in INJECTION.items() if k not in FIXED_PARAMS}
+    posterior = {k: np.array([v]) for k, v in params.items()}
+    posterior["log_likelihood"] = np.array([0.0])
+    plotter = LightcurvePlotter(posterior, likelihood)
+
+    # expected: interpolate the shifted model light curve at the detection times, independently of fiesta's code
+    times, mags = _make_model().predict({**INJECTION})
+    t_shifted = np.asarray(times) + INJECTION["timeshift"]
+    sigma = likelihood.get_sigma(params)
+    expected = {filt: np.sum((np.interp(np.asarray(likelihood.times_det[filt]), t_shifted, np.asarray(mags[filt]))
+                              - np.asarray(likelihood.datapoints_det[filt])) ** 2 / np.asarray(sigma[filt]) ** 2)
+                for filt in FILTERS}
+
+    chisq = plotter.get_chisquared()
+    for filt in FILTERS:
+        assert np.isfinite(chisq[filt])
+        assert chisq[filt] == pytest.approx(expected[filt], rel=1e-5)
+    assert chisq["chisqu_total"] == pytest.approx(sum(expected.values()), rel=1e-5)
+
+
+def test_default_data_tmin_keeps_all_pre_trigger_data():
+    """The default data_tmin is -inf, so no pre-trigger data point is dropped, however early."""
+    data = _make_data()
+    for filt in FILTERS:
+        data[filt] = np.concatenate([[[TRIGGER_TIME - 1500.0, 21.0, np.inf]], data[filt]])
+    likelihood = _make_likelihood(data)
+    assert likelihood.data_tmin == -np.inf
+    assert likelihood.tmin == pytest.approx(-1500.0)
+
+
+def test_parameter_range():
+    """Exact bounds for bounded priors, prior draws for unbounded ones, fixed values, default, error."""
+    from fiesta.inference.fiesta import get_parameter_range
+    from fiesta.inference.prior import Normal
+
+    prior = ConstrainedPrior([Uniform(xmin=-2.0, xmax=0.5, naming=["timeshift"]),
+                              Normal(mu=0.1, sigma=0.01, naming=["redshift"])])
+    assert get_parameter_range(prior, {}, "timeshift") == (-2.0, 0.5)
+
+    zmin, zmax = get_parameter_range(prior, {}, "redshift")
+    assert 0.05 < zmin < 0.1 < zmax < 0.15
+
+    assert get_parameter_range(prior, {"luminosity_distance": 40.0}, "luminosity_distance") == (40.0, 40.0)
+    assert get_parameter_range(prior, {}, "beta", default=0.0) == (0.0, 0.0)
+    with pytest.raises(ValueError, match="beta"):
+        get_parameter_range(prior, {}, "beta")
+
+
+@pytest.mark.parametrize("pre_trigger", [True, False])
+def test_plot_lightcurves_time_axis(tmp_path, pre_trigger):
+    """With pre-trigger data the time axis is symlog and shows them; otherwise it is log, starting near the first detection."""
+    pytest.importorskip("flowMC", reason="flowMC is an optional dependency")
+    data = _make_data()
+    if not pre_trigger:
+        data = {filt: d[d[:, 0] > TRIGGER_TIME] for filt, d in data.items()}
+    likelihood = _make_likelihood(data)
+
+    fiesta = Fiesta(likelihood, _make_prior(), outdir=str(tmp_path), sampler="flowmc")
+    params = {k: v for k, v in INJECTION.items() if k not in FIXED_PARAMS}
+    fiesta.posterior_samples = {**{k: np.full(300, v) for k, v in params.items()}, "log_likelihood": np.zeros(300)}
+
+    fig = fiesta.plot_lightcurves()
+    assert (tmp_path / "lightcurves.pdf").exists()
+    for cax in fig.axes:
+        left, right = cax.get_xlim()
+        assert right >= likelihood.tmax_det
+        if pre_trigger:
+            assert cax.get_xscale() == "symlog"
+            assert left <= likelihood.tmin  # the pre-onset upper limits at -1.5 days are visible
+        else:
+            assert cax.get_xscale() == "log"
+            assert 0 < left <= likelihood.tmin_det

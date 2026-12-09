@@ -57,7 +57,7 @@ class LikelihoodBase:
             model: FiestaModel,
             data: dict[str, Float[Array, "ntimes 3"]],
             trigger_time: Float,
-            data_tmin: Float = -999.0,
+            data_tmin: Float = -np.inf,
             data_tmax: Float = 999.0,
             filters: list[str] | None =  None,
             error_budget: Float = 0.3,
@@ -103,13 +103,18 @@ class LikelihoodBase:
 
             assert not np.any(np.isneginf(datapoints_err) | np.isnan(datapoints_err)), "Mag uncertainties can not be negative inf or nan"
     
-        # Actual time range spanned by the data (relative to trigger_time), used e.g. for default systematic time nodes
+        # Actual time range spanned by the data (relative to trigger_time), upper limits included
         all_times = np.concatenate([np.asarray(processed_data[filt][:, 0]) for filt in processed_data])
         self.tmin, self.tmax = float(all_times.min()), float(all_times.max())
 
         # Sanity check:
         detection_present = np.any([self.times_det[filt].size > 0 for filt in self.filters])
         assert detection_present, "No detections found in the data. Please check your data, data_tmin, and data_tmax."
+
+        # Time range spanned by the detections only, used for the default systematic time nodes and plot limits,
+        # so that e.g. old pre-trigger upper limits do not stretch the nodes away from the detections
+        det_times = np.concatenate([np.asarray(self.times_det[filt]) for filt in self.filters])
+        self.tmin_det, self.tmax_det = float(det_times.min()), float(det_times.max())
 
 
         # Process error budget, only for default behavior
@@ -213,7 +218,7 @@ class LikelihoodBase:
 
         for key in t_nodes_per_filter:
             if t_nodes_per_filter[key] is None:
-                t_nodes_per_filter[key] = jnp.linspace(self.tmin, self.tmax, len(self.sys_params_per_filter[key]))
+                t_nodes_per_filter[key] = jnp.linspace(self.tmin_det, self.tmax_det, len(self.sys_params_per_filter[key]))
         self.t_nodes_per_filter = t_nodes_per_filter
 
         def _get_sigma(theta):
@@ -376,7 +381,7 @@ class EMLikelihood(LikelihoodBase):
     trigger_time: Float
         Trigger time or start point of the light curve in MJD.
     data_tmin: Float
-        Time point (in observer frame, relative to ``trigger_time``) before any data point from ``data`` will be cropped. Defaults to -999.0,
+        Time point (in observer frame, relative to ``trigger_time``) before any data point from ``data`` will be cropped. Defaults to -inf,
         so data before the trigger (e.g. pre-trigger upper limits) is kept, which is needed when sampling a negative ``timeshift``.
     data_tmax:
         Time point (in observer frame, relative to ``trigger_time``) after which any data point from ``data`` will be cropped. Defaults to 999.0
@@ -409,7 +414,7 @@ class EMLikelihood(LikelihoodBase):
                  model: FiestaModel,
                  data: dict[str, Float[Array, "ntimes 3"]],
                  trigger_time: Float,
-                 data_tmin: Float = -999.0,
+                 data_tmin: Float = -np.inf,
                  data_tmax: Float = 999.0,
                  filters: list[str] | None =  None,
                  error_budget: Float = 0.3,
@@ -507,7 +512,7 @@ class FluxLikelihood(LikelihoodBase):
     trigger_time: Float
         Trigger time or start point of the light curve in MJD.
     data_tmin: Float
-        Time point (in observer frame, relative to ``trigger_time``) before any data point from ``data`` will be cropped. Defaults to -999.0,
+        Time point (in observer frame, relative to ``trigger_time``) before any data point from ``data`` will be cropped. Defaults to -inf,
         so data before the trigger (e.g. pre-trigger upper limits) is kept, which is needed when sampling a negative ``timeshift``.
     data_tmax:
         Time point (in observer frame, relative to ``trigger_time``) after which any data point from ``data`` will be cropped. Defaults to 999.0
@@ -543,7 +548,7 @@ class FluxLikelihood(LikelihoodBase):
                  model: FiestaModel,
                  data: dict[str, Float[Array, "ntimes 3"]],
                  trigger_time: Float,
-                 data_tmin: Float = -999.0,
+                 data_tmin: Float = -np.inf,
                  data_tmax: Float = 999.0,
                  filters: list[str] | None =  None,
                  error_budget: Float = 1,

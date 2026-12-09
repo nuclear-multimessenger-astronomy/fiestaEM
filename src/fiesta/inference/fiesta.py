@@ -18,6 +18,34 @@ from fiesta.inference.plot import corner_plot, LightcurvePlotter
 from fiesta.inference.systematic import setup_systematics_basic, setup_systematic_from_file
 
 
+def get_parameter_range(prior: Prior,
+                        fixed_params: dict[str, Float],
+                        name: str,
+                        default: float | None = None) -> tuple[float, float]:
+    """
+    Range of a parameter that is either sampled or fixed.
+
+    For a sampled parameter with a bounded 1D prior (``xmin``/``xmax``, e.g. ``Uniform``), the exact prior bounds are used,
+    as in ``nmma.em.utils.check_model_time_consistency``. For other priors (e.g. ``Normal``), the range is taken from 10,000 prior draws.
+    A fixed parameter gives ``(value, value)``. Otherwise, ``(default, default)`` is returned if a default is given.
+
+    Raises:
+        ValueError: If the parameter is neither sampled nor fixed and no default is given.
+    """
+    if name in prior.naming:
+        for sub_prior in getattr(prior, "priors", [prior]):
+            if list(sub_prior.naming) == [name] and hasattr(sub_prior, "xmin") and hasattr(sub_prior, "xmax"):
+                return float(sub_prior.xmin), float(sub_prior.xmax)
+        prior_samples = prior.sample(jax.random.key(42), 10_000)
+        return float(np.min(prior_samples[name])), float(np.max(prior_samples[name]))
+    elif name in fixed_params:
+        value = float(fixed_params[name])
+        return value, value
+    elif default is not None:
+        return default, default
+    raise ValueError(f"Parameter {name} not specified in prior or as fixed parameter.")
+
+
 class Fiesta(object):
     """
     Master inference class for interfacing with the sampler.
@@ -93,21 +121,6 @@ class Fiesta(object):
 
         logger.info("Initializing Fast Inference of Electromagnetic Transients with JAX... DONE")
 
-    def _get_parameter_range(self, name: str, default: float | None = None) -> tuple[float, float]:
-        """
-        Range of a parameter that is either sampled (taken from 10,000 prior draws, so also works for unbounded priors)
-        or fixed in the likelihood. Falls back to ``default`` if given, otherwise raises a ``ValueError``.
-        """
-        if name in self.prior.naming:
-            prior_samples = self.prior.sample(jax.random.key(42), 10_000)
-            return float(np.min(prior_samples[name])), float(np.max(prior_samples[name]))
-        elif name in self.likelihood.fixed_params:
-            value = float(self.likelihood.fixed_params[name])
-            return value, value
-        elif default is not None:
-            return default, default
-        raise ValueError(f"Parameter {name} not specified in prior or as fixed parameter.")
-
     def check_model_time_consistency(self):
         """
         Check that every detection falls inside the time window the model can describe,
@@ -126,8 +139,8 @@ class Fiesta(object):
         min_datatime = float(np.min(np.concatenate(det_times)))
         max_datatime = float(np.max(np.concatenate(det_times)))
 
-        zmin, zmax = self._get_parameter_range("redshift")
-        t0_min, t0_max = self._get_parameter_range("timeshift", default=0.0)
+        zmin, zmax = get_parameter_range(self.prior, self.likelihood.fixed_params, "redshift")
+        t0_min, t0_max = get_parameter_range(self.prior, self.likelihood.fixed_params, "timeshift", default=0.0)
 
         source_times = self.likelihood.model.times
 
@@ -239,8 +252,15 @@ class Fiesta(object):
             
             # Make pretty
             cax.set_ylabel(filt)
-            cax.set_xlim(left=np.maximum(0.5 * self.likelihood.tmin, 1e-4), right=2 * self.likelihood.tmax)
-            cax.set_xscale("log")
+            # Time axis: log scale from the first detection on. If there are data before the trigger
+            # (e.g. pre-onset upper limits when sampling a negative timeshift), use a symlog axis that also shows them.
+            first_det = np.maximum(self.likelihood.tmin_det, 1e-4)
+            if self.likelihood.tmin < 0:
+                cax.set_xscale("symlog", linthresh=10 ** np.floor(np.log10(first_det)))
+                cax.set_xlim(left=1.5 * self.likelihood.tmin, right=2 * self.likelihood.tmax)
+            else:
+                cax.set_xscale("log")
+                cax.set_xlim(left=0.5 * first_det, right=2 * self.likelihood.tmax)
             ymin = np.min(np.concatenate([lc_plotter.mag_det[filt], lc_plotter.mag_nondet[filt]])) - 2
             ymax = np.max(np.concatenate([lc_plotter.mag_det[filt], lc_plotter.mag_nondet[filt]])) + 2
             cax.set_ylim(ymax, ymin)
@@ -249,7 +269,8 @@ class Fiesta(object):
         
         # Save
         fig.savefig(os.path.join(self.outdir, "lightcurves.pdf"), bbox_inches = 'tight', dpi=250)
-    
+        return fig
+
     def plot_corner(self, truths: dict | None = None):
         self._check_sampled()
         fig, ax = corner_plot(self.posterior_samples,

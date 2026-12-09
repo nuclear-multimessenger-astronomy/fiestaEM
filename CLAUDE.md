@@ -82,7 +82,7 @@ Central orchestrator is `Fiesta` in `fiesta.py`, which wires together:
 - **`plot.py`** — corner plots and lightcurve plotting utilities (`corner_plot`, `LightcurvePlotter`); plotting checks for LaTeX availability before using it.
 - **`wrappers.py`** — convenience wrappers, e.g. exposing fiesta models under other inference frameworks' APIs (see `examples/inference/inference_KN_jesterAPI.py`).
 
-`Fiesta.__init__` validates that the observed data time range is physically reachable given the surrogate's source-frame time grid and the prior's redshift range (raises `ValueError` early rather than failing deep in the sampler) — keep this check in mind if you touch time-range/redshift handling.
+`Fiesta.__init__` calls `check_model_time_consistency` (ported from nmma): every detection must lie inside the observer-frame model time grid `(1 + z) * t_source + timeshift` for all redshifts and timeshifts allowed by the prior or fixed parameters (raises `ValueError` early rather than failing deep in the sampler) — keep this check in mind if you touch time-range/redshift handling. The `timeshift` parameter is applied in the likelihood (`apply_timeshift`), not in the models, and outside the model time grid the source counts as not detectable (`mag = inf`), so non-detections there (e.g. pre-onset upper limits) do not contribute; `data_tmin` defaults to `-inf` so pre-trigger data are kept.
 
 ### Training pipeline (`src/fiesta/train/`)
 
