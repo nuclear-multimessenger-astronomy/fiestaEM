@@ -52,8 +52,9 @@ class ArnettModel(AnalyticalModel):
         filters,
         times=None,
         modified=False,
-        temperature_floor=None,
         name: str | None = None,
+        *,
+        temperature_floor: float | None = None,
     ):
         self.modified = modified
         if modified:
