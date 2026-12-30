@@ -169,6 +169,18 @@ class TestArnett:
         )
         assert all_finite
 
+    def test_temperature_floor(self):
+        m_none, params = self._make_model_and_params()
+        m_floor = ArnettModel(filters=FILTERS, temperature_floor=5000.0)
+        assert m_none.temperature_floor is None
+        assert m_floor.temperature_floor == 5000.0
+        _, mags_none = m_none.predict(params)
+        _, mags_floor = m_floor.predict(params)
+        for filt in FILTERS:
+            assert jnp.all(jnp.isfinite(mags_floor[filt]))
+            # At late times the floor prevents unbounded optical cooling.
+            assert mags_floor[filt][-1] < mags_none[filt][-1]
+
 
 # ---------------------------------------------------------------------------
 # MetzgerModel
