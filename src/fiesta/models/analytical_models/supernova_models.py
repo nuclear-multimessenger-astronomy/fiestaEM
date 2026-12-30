@@ -47,7 +47,15 @@ class ArnettModel(AnalyticalModel):
     _log10_eps_ni = jnp.log10(3.90e10)
     _log10_eps_co = jnp.log10(6.78e9)
 
-    def __init__(self, filters, times=None, modified=False, name: str | None = None):
+    def __init__(
+        self,
+        filters,
+        times=None,
+        modified=False,
+        name: str | None = None,
+        *,
+        temperature_floor: float | None = None,
+    ):
         self.modified = modified
         if modified:
             self.parameter_names = ["tau_m", "log10_mni", "v_phot", "t_0"]
@@ -56,7 +64,12 @@ class ArnettModel(AnalyticalModel):
         if times is None:
             times = jnp.geomspace(0.1, 60.0, 100)
         self._gl_nodes, self._gl_weights = _gauss_legendre_nodes_weights()
-        super().__init__(name or type(self).__name__, filters, times)
+        super().__init__(
+            name or type(self).__name__,
+            filters,
+            times,
+            temperature_floor=temperature_floor,
+        )
 
     def compute_log10_lbol_rphot(self, x, t_days):
         tau_m = x["tau_m"]                          # days
