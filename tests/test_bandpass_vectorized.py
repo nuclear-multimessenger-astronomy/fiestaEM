@@ -7,6 +7,8 @@ import numpy as np
 from fiesta.constants import h_erg_s
 from fiesta.conversions import bandpass_AB_mag, integrated_AB_mag, mJys_to_mag_jnp, monochromatic_AB_mag
 
+_enable_x64 = jax.enable_x64 if hasattr(jax, "enable_x64") else jax.experimental.enable_x64
+
 
 def _ref_bandpass_AB_mag(flux, nus, nus_filt, trans_filt, ref_flux):
     mJys = jax.vmap(lambda col: jnp.interp(nus_filt, nus, col), in_axes=1, out_axes=1)(flux)
@@ -23,7 +25,7 @@ def _ref_integrated_AB_mag(flux, nus, nus_filt, trans_filt):
 
 
 def test_vectorized_ab_mag_matches_reference_values_and_grads():
-    with jax.enable_x64(True):
+    with _enable_x64(True):
         nus = jnp.geomspace(1e14, 1e15, 128, dtype=jnp.float64)
         times = jnp.linspace(0.2, 10.0, 24, dtype=jnp.float64)
         nus_filt = jnp.linspace(3.5e14, 6.5e14, 50, dtype=jnp.float64)

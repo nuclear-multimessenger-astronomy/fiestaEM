@@ -134,7 +134,8 @@ def monochromatic_AB_mag(flux: Float[Array, "n_nus n_times"],
                          nus_filt: Float[Array, "n_nus_filt"],
                          trans_filt: Float[Array, "n_nus_filt"],
                          ref_flux: Float) -> Float[Array, "n_times"]:
-    dtype = flux.dtype
+    dtype = jnp.result_type(flux, 1.0)
+    flux = jnp.asarray(flux, dtype=dtype)
     nus = jnp.asarray(nus, dtype=dtype)
     nus_filt = jnp.asarray(nus_filt, dtype=dtype)
     trans_filt = jnp.asarray(trans_filt, dtype=dtype)
@@ -160,7 +161,8 @@ def bandpass_AB_mag(flux: Float[Array, "n_nus n_times"],
         trans_filt (Float[Array, "n_nus_filt"]): transmissivity array of the filter in transmitted photons / incoming photons
         ref_flux (Float): flux in mJy for which the filter is 0 mag
     """
-    dtype = flux.dtype
+    dtype = jnp.result_type(flux, 1.0)
+    flux = jnp.asarray(flux, dtype=dtype)
     nus = jnp.asarray(nus, dtype=dtype)
     nus_filt = jnp.asarray(nus_filt, dtype=dtype)
     trans_filt = jnp.asarray(trans_filt, dtype=dtype)
@@ -182,7 +184,8 @@ def integrated_AB_mag(flux: Float[Array, "n_nus n_times"],
                       nus: Float[Array, "n_nus"],
                       nus_filt: Float[Array, "n_nus_filt"],
                       trans_filt: Float[Array, "n_nus_filt"]) -> Float[Array, "n_times"]:
-    dtype = flux.dtype
+    dtype = jnp.result_type(flux, 1.0)
+    flux = jnp.asarray(flux, dtype=dtype)
     nus = jnp.asarray(nus, dtype=dtype)
     nus_filt = jnp.asarray(nus_filt, dtype=dtype)
     trans_filt = jnp.asarray(trans_filt, dtype=dtype)
