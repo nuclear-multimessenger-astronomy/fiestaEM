@@ -107,16 +107,40 @@ def apply_redshift(F_nu: Float[Array, "n_nus n_times"], times: Float[Array, "n_t
 # MAGNITUDE CONVERSION #
 ########################
 
+def _interp_1d_indices_weights(nus: Array, nus_filt: Array):
+    """Compute 1D linear-interpolation indices and clamping weights once across all time slices."""
+    dtype = nus.dtype
+    one = jnp.asarray(1.0, dtype)
+    zero = jnp.asarray(0.0, dtype)
+    idx = jnp.clip(jnp.searchsorted(nus, nus_filt, side="right") - 1, 0, nus.shape[0] - 2)
+    n0 = nus[idx]
+    n1 = nus[idx + 1]
+    denom = jnp.where(n1 > n0, n1 - n0, one)
+    alpha = jnp.clip(jnp.where(n1 > n0, (nus_filt - n0) / denom, zero), zero, one)
+    return idx, alpha
+
+
+def _trapezoid_weights(x: Array) -> Array:
+    """Return 1D composite trapezoidal quadrature weights for sorted nodes ``x``."""
+    dx = jnp.diff(x)
+    w = jnp.zeros_like(x)
+    w = w.at[:-1].add(jnp.asarray(0.5, x.dtype) * dx)
+    w = w.at[1:].add(jnp.asarray(0.5, x.dtype) * dx)
+    return w
+
+
 def monochromatic_AB_mag(flux: Float[Array, "n_nus n_times"],
                          nus: Float[Array, "n_nus"],
                          nus_filt: Float[Array, "n_nus_filt"],
                          trans_filt: Float[Array, "n_nus_filt"],
                          ref_flux: Float) -> Float[Array, "n_times"]:
-    
-    interp_col = lambda col: jnp.interp(nus_filt, nus, col)
-    mJys = jax.vmap(interp_col, in_axes = 1, out_axes = 1)(flux) # apply vectorized interpolation to interpolate columns of 2D array
-
-    mJys = mJys * trans_filt[:, None]
+    dtype = flux.dtype
+    nus = jnp.asarray(nus, dtype=dtype)
+    nus_filt = jnp.asarray(nus_filt, dtype=dtype)
+    trans_filt = jnp.asarray(trans_filt, dtype=dtype)
+    idx, alpha = _interp_1d_indices_weights(nus, nus_filt)
+    one = jnp.asarray(1.0, dtype)
+    mJys = ((one - alpha)[:, None] * flux[idx] + alpha[:, None] * flux[idx + 1]) * trans_filt[:, None]
     mag = mJys_to_mag_jnp(mJys)
     return mag[0]
 
@@ -136,43 +160,40 @@ def bandpass_AB_mag(flux: Float[Array, "n_nus n_times"],
         trans_filt (Float[Array, "n_nus_filt"]): transmissivity array of the filter in transmitted photons / incoming photons
         ref_flux (Float): flux in mJy for which the filter is 0 mag
     """
-    
-    interp_col = lambda col: jnp.interp(nus_filt, nus, col)
-    mJys = jax.vmap(interp_col, in_axes = 1, out_axes = 1)(flux) # apply vectorized interpolation to interpolate columns of 2D array
+    dtype = flux.dtype
+    nus = jnp.asarray(nus, dtype=dtype)
+    nus_filt = jnp.asarray(nus_filt, dtype=dtype)
+    trans_filt = jnp.asarray(trans_filt, dtype=dtype)
 
-    log_mJys = jnp.log10(mJys) # go to log because of large factors
-    log_mJys = log_mJys + jnp.log10(trans_filt[:, None])
-    log_mJys = log_mJys - jnp.log10(h_erg_s) - jnp.log10(nus_filt[:, None])  # https://en.wikipedia.org/wiki/AB_magnitude
+    trap_w = _trapezoid_weights(nus_filt)
+    raw_w = trap_w * trans_filt / nus_filt
+    norm = jnp.sum(raw_w)
+    w_filt = raw_w / norm
 
-    max_log_mJys = jnp.max(log_mJys)
-    integrand = 10**(log_mJys - max_log_mJys) # make the integrand between 0 and 1, otherwise infs could appear
-    integrate_col = lambda col: jnp.trapezoid(y = col, x = nus_filt)
-    norm_band_flux = jax.vmap(integrate_col, in_axes = 1)(integrand) # normalized band flux
+    idx, alpha = _interp_1d_indices_weights(nus, nus_filt)
+    one = jnp.asarray(1.0, dtype)
+    band_flux = (w_filt * (one - alpha)) @ flux[idx] + (w_filt * alpha) @ flux[idx + 1]
 
-    log_integrated_flux = jnp.log10(norm_band_flux) + max_log_mJys # reintroduce scale here
-    mag = -2.5 * log_integrated_flux + 2.5 * jnp.log10(ref_flux) 
+    ref_scale = jnp.asarray(ref_flux, dtype=dtype) * jnp.asarray(h_erg_s, dtype=dtype) / norm
+    mag = -2.5 * jnp.log10(band_flux) + 2.5 * jnp.log10(ref_scale)
     return mag
 
 def integrated_AB_mag(flux: Float[Array, "n_nus n_times"],
                       nus: Float[Array, "n_nus"],
                       nus_filt: Float[Array, "n_nus_filt"],
                       trans_filt: Float[Array, "n_nus_filt"]) -> Float[Array, "n_times"]:
-    
-    interp_col = lambda col: jnp.interp(nus_filt, nus, col)
-    mJys = jax.vmap(interp_col, in_axes = 1, out_axes = 1)(flux) # apply vectorized interpolation to interpolate columns of 2D array
+    dtype = flux.dtype
+    nus = jnp.asarray(nus, dtype=dtype)
+    nus_filt = jnp.asarray(nus_filt, dtype=dtype)
+    trans_filt = jnp.asarray(trans_filt, dtype=dtype)
 
-    log_mJys = jnp.log10(mJys) # go to log because of large factors
-    log_mJys = log_mJys + jnp.log10(trans_filt[:, None])
+    trap_w = _trapezoid_weights(nus_filt)
+    w_filt = (trap_w * trans_filt) / (nus_filt[-1] - nus_filt[0])
 
-    max_log_mJys = jnp.max(log_mJys)
-    integrand = 10**(log_mJys - max_log_mJys) # make the integrand between 0 and 1, otherwise infs could appear
-    integrate_col = lambda col: jnp.trapezoid(y = col, x = nus_filt)
-    norm_band_flux = jax.vmap(integrate_col, in_axes = 1)(integrand) # normalized band flux
-
-    log_integrated_flux = jnp.log10(norm_band_flux) + max_log_mJys # reintroduce scale here
-    log_integrated_flux = log_integrated_flux - jnp.log10(nus_filt[-1] - nus_filt[0]) # divide by integration range
-    mJys = 10**log_integrated_flux
-    mag = mJys_to_mag_jnp(mJys) 
+    idx, alpha = _interp_1d_indices_weights(nus, nus_filt)
+    one = jnp.asarray(1.0, dtype)
+    mJys = (w_filt * (one - alpha)) @ flux[idx] + (w_filt * alpha) @ flux[idx + 1]
+    mag = mJys_to_mag_jnp(mJys)
     return mag
 
 @jax.jit
