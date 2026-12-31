@@ -97,7 +97,8 @@ def apply_redshift(F_nu: Float[Array, "n_nus n_times"], times: Float[Array, "n_t
             F_nu (Float[Array]): 2D flux density redshifted to observer frame.
     """
     
-    dtype = F_nu.dtype
+    dtype = jnp.result_type(F_nu, 1.0)
+    F_nu = jnp.asarray(F_nu, dtype=dtype)
     z = jnp.asarray(z, dtype=dtype)
     times = jnp.asarray(times, dtype=dtype)
     nus = jnp.asarray(nus, dtype=dtype)
@@ -116,7 +117,8 @@ def monochromatic_AB_mag(flux: Float[Array, "n_nus n_times"],
                          nus_filt: Float[Array, "n_nus_filt"],
                          trans_filt: Float[Array, "n_nus_filt"],
                          ref_flux: Float) -> Float[Array, "n_times"]:
-    dtype = flux.dtype
+    dtype = jnp.result_type(flux, 1.0)
+    flux = jnp.asarray(flux, dtype=dtype)
     nus = jnp.asarray(nus, dtype=dtype)
     nus_filt = jnp.asarray(nus_filt, dtype=dtype)
     trans_filt = jnp.asarray(trans_filt, dtype=dtype)
@@ -144,7 +146,8 @@ def bandpass_AB_mag(flux: Float[Array, "n_nus n_times"],
         trans_filt (Float[Array, "n_nus_filt"]): transmissivity array of the filter in transmitted photons / incoming photons
         ref_flux (Float): flux in mJy for which the filter is 0 mag
     """
-    dtype = flux.dtype
+    dtype = jnp.result_type(flux, 1.0)
+    flux = jnp.asarray(flux, dtype=dtype)
     nus = jnp.asarray(nus, dtype=dtype)
     nus_filt = jnp.asarray(nus_filt, dtype=dtype)
     trans_filt = jnp.asarray(trans_filt, dtype=dtype)
@@ -170,7 +173,8 @@ def integrated_AB_mag(flux: Float[Array, "n_nus n_times"],
                       nus: Float[Array, "n_nus"],
                       nus_filt: Float[Array, "n_nus_filt"],
                       trans_filt: Float[Array, "n_nus_filt"]) -> Float[Array, "n_times"]:
-    dtype = flux.dtype
+    dtype = jnp.result_type(flux, 1.0)
+    flux = jnp.asarray(flux, dtype=dtype)
     nus = jnp.asarray(nus, dtype=dtype)
     nus_filt = jnp.asarray(nus_filt, dtype=dtype)
     trans_filt = jnp.asarray(trans_filt, dtype=dtype)
@@ -206,5 +210,7 @@ def mJys_to_mag_np(mJys: np.array):
 
 def mag_app_from_mag_abs(mag_abs: Array,
                          luminosity_distance: Float) -> Array:
-    d_L = jnp.asarray(luminosity_distance, dtype=mag_abs.dtype)
+    dtype = jnp.result_type(mag_abs, 1.0)
+    mag_abs = jnp.asarray(mag_abs, dtype=dtype)
+    d_L = jnp.asarray(luminosity_distance, dtype=dtype)
     return mag_abs + 5.0 * jnp.log10(d_L * 1e6 / 10.0)
