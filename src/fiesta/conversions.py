@@ -97,6 +97,10 @@ def apply_redshift(F_nu: Float[Array, "n_nus n_times"], times: Float[Array, "n_t
             F_nu (Float[Array]): 2D flux density redshifted to observer frame.
     """
     
+    dtype = F_nu.dtype
+    z = jnp.asarray(z, dtype=dtype)
+    times = jnp.asarray(times, dtype=dtype)
+    nus = jnp.asarray(nus, dtype=dtype)
     F_nu = F_nu * (1 + z) # this is just the frequency redshift, cosmological energy loss and time elongation are taken into account by luminosity_distance
     times = times * (1 + z)
     nus = nus / (1 + z)
@@ -112,7 +116,11 @@ def monochromatic_AB_mag(flux: Float[Array, "n_nus n_times"],
                          nus_filt: Float[Array, "n_nus_filt"],
                          trans_filt: Float[Array, "n_nus_filt"],
                          ref_flux: Float) -> Float[Array, "n_times"]:
-    
+    dtype = flux.dtype
+    nus = jnp.asarray(nus, dtype=dtype)
+    nus_filt = jnp.asarray(nus_filt, dtype=dtype)
+    trans_filt = jnp.asarray(trans_filt, dtype=dtype)
+
     interp_col = lambda col: jnp.interp(nus_filt, nus, col)
     mJys = jax.vmap(interp_col, in_axes = 1, out_axes = 1)(flux) # apply vectorized interpolation to interpolate columns of 2D array
 
@@ -136,13 +144,18 @@ def bandpass_AB_mag(flux: Float[Array, "n_nus n_times"],
         trans_filt (Float[Array, "n_nus_filt"]): transmissivity array of the filter in transmitted photons / incoming photons
         ref_flux (Float): flux in mJy for which the filter is 0 mag
     """
-    
+    dtype = flux.dtype
+    nus = jnp.asarray(nus, dtype=dtype)
+    nus_filt = jnp.asarray(nus_filt, dtype=dtype)
+    trans_filt = jnp.asarray(trans_filt, dtype=dtype)
+    ref_flux = jnp.asarray(ref_flux, dtype=dtype)
+
     interp_col = lambda col: jnp.interp(nus_filt, nus, col)
     mJys = jax.vmap(interp_col, in_axes = 1, out_axes = 1)(flux) # apply vectorized interpolation to interpolate columns of 2D array
 
     log_mJys = jnp.log10(mJys) # go to log because of large factors
     log_mJys = log_mJys + jnp.log10(trans_filt[:, None])
-    log_mJys = log_mJys - jnp.log10(h_erg_s) - jnp.log10(nus_filt[:, None])  # https://en.wikipedia.org/wiki/AB_magnitude
+    log_mJys = log_mJys - jnp.log10(jnp.asarray(h_erg_s, dtype=dtype)) - jnp.log10(nus_filt[:, None])  # https://en.wikipedia.org/wiki/AB_magnitude
 
     max_log_mJys = jnp.max(log_mJys)
     integrand = 10**(log_mJys - max_log_mJys) # make the integrand between 0 and 1, otherwise infs could appear
@@ -157,7 +170,11 @@ def integrated_AB_mag(flux: Float[Array, "n_nus n_times"],
                       nus: Float[Array, "n_nus"],
                       nus_filt: Float[Array, "n_nus_filt"],
                       trans_filt: Float[Array, "n_nus_filt"]) -> Float[Array, "n_times"]:
-    
+    dtype = flux.dtype
+    nus = jnp.asarray(nus, dtype=dtype)
+    nus_filt = jnp.asarray(nus_filt, dtype=dtype)
+    trans_filt = jnp.asarray(trans_filt, dtype=dtype)
+
     interp_col = lambda col: jnp.interp(nus_filt, nus, col)
     mJys = jax.vmap(interp_col, in_axes = 1, out_axes = 1)(flux) # apply vectorized interpolation to interpolate columns of 2D array
 
@@ -189,4 +206,5 @@ def mJys_to_mag_np(mJys: np.array):
 
 def mag_app_from_mag_abs(mag_abs: Array,
                          luminosity_distance: Float) -> Array:
-    return mag_abs + 5.0 * jnp.log10(luminosity_distance * 1e6 / 10.0)
+    d_L = jnp.asarray(luminosity_distance, dtype=mag_abs.dtype)
+    return mag_abs + 5.0 * jnp.log10(d_L * 1e6 / 10.0)
