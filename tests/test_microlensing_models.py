@@ -2,12 +2,17 @@
 
 import itertools
 import os
+import sys
 import tempfile
+import types
 
 import numpy as np
 import jax
 import jax.numpy as jnp
 import pytest
+from astropy import units as u
+from astropy.coordinates import get_body_barycentric_posvel, solar_system_ephemeris
+from astropy.time import Time
 
 from fiesta.inference.likelihood import EMLikelihood
 from fiesta.models.analytical_models import PSPL_Phot_noPar_Param1, PSPL_Phot_Par_Param1
@@ -67,26 +72,28 @@ def bagle():
     os.environ.setdefault("PARALLAX_CACHE_DIR", tempfile.mkdtemp(prefix="bagle_parallax_"))
     model = pytest.importorskip("bagle.model")
     parallax = pytest.importorskip("bagle.parallax")
-    return model, parallax
+    # BAGLE sets its ephemeris at import: DE440s in 2.x, DE430 in 1.x.
+    return model, parallax, solar_system_ephemeris.get()
 
 
 @pytest.mark.parametrize("radec", [BULGE, (80.9, -69.8), (12.3, 41.2)])
 def test_parallax_matches_bagle(bagle, radec):
-    _, bagle_parallax = bagle
+    _, bagle_parallax, ephemeris = bagle
     mjd = np.linspace(60000.0, 61000.0, 257)
     expected = bagle_parallax.parallax_in_direction(*radec, mjd)
-    np.testing.assert_allclose(parallax_in_direction(*radec, mjd), expected, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(parallax_in_direction(*radec, mjd, ephemeris=ephemeris), expected, rtol=0, atol=1e-12)
 
 
 @pytest.mark.parametrize("u0_sign,piE_signs", list(itertools.product((1, -1), itertools.product((1, -1), repeat=2))))
 def test_par_model_matches_bagle(bagle, u0_sign, piE_signs):
-    bagle_model, _ = bagle
+    bagle_model, _, ephemeris = bagle
     rng = np.random.default_rng(abs(hash((u0_sign, piE_signs))) % 2**32)
     for _ in range(3):
         x = _params(rng, u0_sign, piE_signs)
         t_mjd = _epochs(rng, x)
         t_ref = float(t_mjd[0]) - 1.0
-        model = PSPL_Phot_Par_Param1(FILTERS, *BULGE, times=t_mjd - t_ref, t_ref=t_ref)
+        model = PSPL_Phot_Par_Param1(FILTERS, *BULGE, times=t_mjd - t_ref, t_ref=t_ref,
+                                     ephemeris=ephemeris)
         _, mags = model.predict(x)
 
         ref = bagle_model.PSPL_Phot_Par_Param1(
@@ -100,7 +107,7 @@ def test_par_model_matches_bagle(bagle, u0_sign, piE_signs):
 
 
 def test_nopar_model_matches_bagle(bagle):
-    bagle_model, _ = bagle
+    bagle_model, _, _ = bagle
     rng = np.random.default_rng(1)
     for u0_sign in (1, -1, 1, -1, 1):
         x = _params(rng, u0_sign, (1, 1), with_parallax=False)
@@ -159,6 +166,31 @@ def test_setting_times_updates_parallax():
     assert par.parallax_vec.shape == (3, 2)
     np.testing.assert_allclose(
         par.parallax_vec, parallax_in_direction(*BULGE, 60000.0 + par.times, ephemeris="builtin"))
+
+
+def test_spacecraft_position_accurate_for_sparse_epochs(monkeypatch):
+    """Widely spaced epochs must not degrade the interpolated observer position."""
+    class EarthAsSpacecraft:
+        def __init__(self, id, location, epochs):
+            start, stop = Time(epochs["start"], scale="tdb"), Time(epochs["stop"], scale="tdb")
+            step = float(epochs["step"].rstrip("d"))
+            self.times = Time(np.arange(start.jd, stop.jd + step / 2, step), format="jd", scale="tdb")
+
+        def vectors(self, refplane):
+            assert refplane == "earth"
+            with solar_system_ephemeris.set("builtin"):
+                pos, vel = get_body_barycentric_posvel("earth", self.times)
+            table = {"datetime_jd": self.times.jd}
+            for c in "xyz":
+                table[c] = getattr(pos, c).to(u.au)
+                table[f"v{c}"] = getattr(vel, c).to(u.au / u.day)
+            return table
+
+    monkeypatch.setitem(sys.modules, "astroquery.jplhorizons", types.SimpleNamespace(Horizons=EarthAsSpacecraft))
+    mjd = np.sort(np.random.default_rng(4).uniform(61000.0, 61365.0, 12))
+    expected = parallax_in_direction(*BULGE, mjd, "earth", ephemeris="builtin")
+    np.testing.assert_allclose(
+        parallax_in_direction(*BULGE, mjd, "spacecraft", ephemeris="builtin"), expected, rtol=0, atol=1e-7)
 
 
 def test_likelihood_exact_at_data_epochs():
