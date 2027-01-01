@@ -37,7 +37,7 @@ def parallax_in_direction(
     decL: float,
     mjd: np.ndarray,
     obsLocation: str = "earth",
-    ephemeris: str = "jpl",
+    ephemeris: str = "de440s",
 ) -> np.ndarray:
     """Observer offset for parallax, shape ``(len(mjd), 2)`` as (East, North) in AU.
 
@@ -72,22 +72,22 @@ def parallax_in_direction(
     return np.stack([pos @ east_proj, pos @ north_proj], axis=1)
 
 
-def _horizons_barycentric_au(body: str, times, min_ephem_step: float = 1.0) -> np.ndarray:
-    """Barycentric ICRS position (AU) of a Horizons target, sampled at >= 1 d
-    and linearly interpolated onto ``times``."""
+def _horizons_barycentric_au(body: str, times) -> np.ndarray:
+    """Barycentric ICRS position (AU) of a Horizons target at ``times``, from
+    daily positions and velocities joined by a cubic Hermite spline."""
     from astropy import units as u
     from astroquery.jplhorizons import Horizons
+    from scipy.interpolate import CubicHermiteSpline
 
-    dt = max(float(np.median(np.diff(times.jd))) if len(times) > 1 else 0.0, min_ephem_step)
-    t_min = (times.min() - dt * u.day).iso.split()[0]
-    t_max = (times.max() + dt * u.day).iso.split()[0]
+    start = (times.min() - 1 * u.day).iso.split()[0]
+    stop = (times.max() + 1 * u.day).iso.split()[0]
     # Equatorial plane, to match the ICRS East/North basis (Horizons defaults to ecliptic).
     vec = Horizons(
-        id=body, location="@0", epochs={"start": t_min, "stop": t_max, "step": f"{dt:.0f}d"}
+        id=body, location="@0", epochs={"start": start, "stop": stop, "step": "1d"}
     ).vectors(refplane="earth")
-    jd = np.asarray(vec["datetime_jd"])
-    xyz_km = [np.interp(times.jd, jd, vec[c].to(u.km).value) for c in ("x", "y", "z")]
-    return (np.stack(xyz_km, axis=1) * u.km).to(u.au).value
+    pos = np.stack([vec[c].to(u.au).value for c in ("x", "y", "z")], axis=1)
+    vel = np.stack([vec[c].to(u.au / u.day).value for c in ("vx", "vy", "vz")], axis=1)
+    return CubicHermiteSpline(np.asarray(vec["datetime_jd"]), pos, vel)(times.jd)
 
 
 def pspl_times(data: dict[str, np.ndarray], t_ref: float, dt: float | None = None) -> np.ndarray:
@@ -183,7 +183,7 @@ class PSPL_Phot_Par_Param1(PSPL_Phot_noPar_Param1):
     Args:
         raL, decL: lens position in degrees (J2000).
         obsLocation: observer, as in :func:`parallax_in_direction`.
-        ephemeris: astropy solar-system ephemeris; "jpl" matches BAGLE.
+        ephemeris: astropy solar-system ephemeris; "de440s" matches BAGLE 2.
     """
 
     shape_parameter_names = ["t0", "u0_amp", "tE", "piE_E", "piE_N"]
@@ -196,7 +196,7 @@ class PSPL_Phot_Par_Param1(PSPL_Phot_noPar_Param1):
         times=None,
         t_ref: float = 0.0,
         obsLocation: str = "earth",
-        ephemeris: str = "jpl",
+        ephemeris: str = "de440s",
         name: str | None = None,
     ):
         self.raL = float(raL)
